@@ -87,6 +87,8 @@ Run `vite` to develop. It compiles your PureScript when you save it, shows type 
 
 Pass `ssr: true` if the app hydrates, and build both the server and the browser with the plugin: they have to agree on the markup.
 
+To open Solid warnings at their PureScript source during development, use `solid({ warningLocations: "editor" })`. Choose `"metadata"` for source locations without the browser notice. The option is off by default and leaves production builds unchanged. See [Warning locations](docs/warning-locations.md) for examples and setup.
+
 ## Start mode
 
 Solid's full-stack mode, with server functions and streamed rendering: `solid({ start: { app: "App", nodeServer: true }, ssr: true })`. The PureScript module `App` exports `app :: JSX`. [StartMode](examples/src/StartMode) is a small app, and [HackerNews](examples/src/HackerNews) a larger one.

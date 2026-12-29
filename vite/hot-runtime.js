@@ -23,18 +23,32 @@ export const hotModule = (hot) => {
   };
 
   const component = (kind, toView) => (...args) => {
-    const [name] = args;
+    const [name, , , , , site] = args;
     const { value, version } = define(kind, ...args);
-    const proxy = $$component(registry, name, ({ props }) => (kind === "setup" ? value : value(props))(), { signature: String(version) });
-    // Solid updates the first proxy, so the first view stays valid.
-    if (data.components.get(name)?.kind !== kind) data.components.set(name, { kind, view: toView(proxy) });
-    return data.components.get(name).view;
+    const options = { signature: String(version) };
+    if (site) options.location = site.loc;
+    const proxy = $$component(registry, name, ({ props }) => {
+      // Solid has installed the component owner here. Tag it before setup can emit a diagnostic.
+      site?.enter?.();
+      return (kind === "setup" ? value : value(props))();
+    }, options);
+    // Solid updates the first proxy. Keep the view too, but let future
+    // mounts read the location from the latest evaluation of this module.
+    let saved = data.components.get(name);
+    if (saved?.kind !== kind) {
+      saved = { kind };
+      saved.view = toView((props) => createComponent(proxy, props, saved.name, saved.loc));
+      data.components.set(name, saved);
+    }
+    saved.name = site && name;
+    saved.loc = site?.loc;
+    return saved.view;
   };
 
   return {
     value: (...args) => define("value", ...args).value,
-    setup: component("setup", (proxy) => () => createComponent(proxy, {})),
-    component: component("component", (proxy) => (props) => () => createComponent(proxy, { props })),
+    setup: component("setup", (mount) => () => mount({})),
+    component: component("component", (mount) => (props) => () => mount({ props })),
     accept() {
       $$refresh("vite", hot, registry);
       // The modules that import a changed value have to run again too.

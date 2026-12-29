@@ -3,6 +3,7 @@ import path from "node:path";
 import solid from "@solidjs/vite-plugin";
 import { parseAst } from "vite";
 import { devServer } from "./dev.mjs";
+import { categories, locations } from "./locations.mjs";
 import { makeHot, readBindings } from "./hot.mjs";
 import { strictChecker } from "./strict.mjs";
 import { compileViews } from "./views.mjs";
@@ -110,7 +111,11 @@ const markServerModule = (code, id, module, server) => {
 // / `start.middleware` given as module names (`app` defaults to module `App`).
 // Fails the build if the app uses what the types can't check, except in the
 // modules listed in `strict: { allow: ["My.Module"] }`. `strict: false` is off.
-export default function pursSolid({ strict = true, ...options } = {}) {
+// In development, `warningLocations: "metadata"` supplies Solid's source
+// locations. `"editor"` also adds the browser notice and local editor action.
+export default function pursSolid({ strict = true, warningLocations = false, ...options } = {}) {
+  const settings = categories(warningLocations, options);
+  const sources = settings && locations(settings);
   const start = options.start === true ? {} : options.start;
   const serverFunctions = options.serverFunctions ?? (start ? true : undefined);
   const include = serverFunctions?.filter?.include ?? "src/**/*.{jsx,tsx,tsrx,ts,js,mjs,cjs}";
@@ -159,7 +164,23 @@ export default function pursSolid({ strict = true, ...options } = {}) {
       },
     },
   };
-  const dev = devServer(findWorkspace, compiledOutput);
+  const dev = devServer(findWorkspace, compiledOutput, sources);
+  // Match purs output after strict checks and server marking, before the
+  // lazy and view transforms rewrite the calls we need to recognize.
+  const warnings = {
+    name: "purs-solid:warnings",
+    apply: dev.plugin.apply,
+    enforce: "pre",
+    resolveId: (source) => sources.resolve(source),
+    load: (id) => sources.load(id),
+    closeBundle() { sources.close(this.environment); },
+    transform: {
+      filter: { id: compiledModule },
+      handler(code, id) {
+        if (this.environment.name === "client") return sources.transform(code, path.normalize(id));
+      },
+    },
+  };
   const check = strictChecker(strict.allow);
   const strictMode = {
     name: "purs-solid:strict",
@@ -177,7 +198,19 @@ export default function pursSolid({ strict = true, ...options } = {}) {
     enforce: "pre",
     transform: {
       filter: { id: compiledModule, code: /\.(?:lazy|clientOnly)\(/ },
-      handler: splitLazyImports,
+      handler(code, id) {
+        const result = splitLazyImports(code);
+        const render = result && sources?.render(path.normalize(id), code);
+        if (render) {
+          // Keep the dynamic imports in both versions. Hot signatures must
+          // ignore changes to line numbers and site IDs.
+          render.clean = splitLazyImports(render.clean)?.code ?? render.clean;
+          render.edited = result.code;
+          // Lazy and view rewrites invalidate the earlier source map.
+          result.map = { mappings: "" };
+        }
+        return result;
+      },
     },
   };
   // Server-side `lazy` finds a module's client assets, to load them before
@@ -208,10 +241,12 @@ export default function pursSolid({ strict = true, ...options } = {}) {
       async handler(code, id) {
         if (code.startsWith('"use server"')) return null;
         const generate = this.environment.config.consumer === "server" ? "ssr" : "dom";
+        const client = this.environment.mode === "dev" && this.environment.name === "client";
+        const render = client && sources?.render(path.normalize(id), code);
         const compiled = await compileViews(code, id, { generate, hydratable: !!(start || options.ssr) });
-        const bindings = this.environment.mode === "dev" && this.environment.name === "client" && readBindings(code);
-        if (bindings) return { code: makeHot(compiled ?? code, bindings), map: null };
-        return compiled && { code: compiled, map: null };
+        const bindings = client && readBindings(render?.clean ?? code);
+        const output = bindings ? makeHot(compiled ?? code, bindings, render?.owners) : compiled;
+        return output && { code: output, map: render ? { mappings: "" } : null };
       },
     },
   };
@@ -244,5 +279,5 @@ export default function pursSolid({ strict = true, ...options } = {}) {
       return /[\\/]output-es[\\/]/.test(source) ? this.resolve(source.replace(/([\\/])output-es(?=[\\/])/, "$1output"), importer) : null;
     },
   };
-  return [dev.plugin, strictMode, plugin, devOutput, lazy, moduleUrl, views, shake, solid(solidOptions)];
+  return [dev.plugin, strictMode, plugin, devOutput, ...(sources ? [warnings] : []), lazy, moduleUrl, views, shake, solid(solidOptions)];
 }

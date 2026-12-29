@@ -1,9 +1,11 @@
 // The start-mode example under `vite dev`, while its PureScript is edited. The
 // plugin compiles it.
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { env } from "node:process";
 import { createServer } from "vite";
+import solid from "purs-solid/vite";
 import { checks, freePort, launch, open, rootDir, run } from "../support.mjs";
 
 const { catches, report } = checks("dev-mode");
@@ -24,7 +26,15 @@ env.PATH = [join(rootDir, "node_modules", ".bin"), env.PATH].join(delimiter);
 const port = await freePort();
 const origin = `http://localhost:${port}`;
 const server = await createServer({
-  configFile: join(example, "Host", "vite.config.mjs"),
+  ...(env.PURS_TEST_WARNINGS ? {
+    configFile: false,
+    root: join(example, "Host"),
+    plugins: [solid({
+      start: { app: "Examples.StartMode.App", middleware: "Examples.StartMode.Middleware", nodeServer: true },
+      ssr: true,
+      warningLocations: "editor",
+    })],
+  } : { configFile: join(example, "Host", "vite.config.mjs") }),
   server: { port, strictPort: true },
   logLevel: "warn",
 });
@@ -111,3 +121,10 @@ badge { label, mode } = H.p { id: "badge" } case mode of
   run("spago", ["build", "-q", "-p", "purs-solid-examples"]);
 }
 report();
+
+// Each run installs process-wide console hooks and uses a different Vite
+// configuration. Keep them isolated under the runtime running this suite.
+if (!env.PURS_TEST_WARNINGS) {
+  execFileSync(process.execPath, ["test/dev/run-dev.mjs"], { stdio: "inherit", env: { ...env, PURS_TEST_WARNINGS: "1" } });
+  execFileSync(process.execPath, ["test/dev/run-locations.mjs"], { stdio: "inherit" });
+}

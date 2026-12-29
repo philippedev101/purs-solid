@@ -118,3 +118,7 @@ catches("HTML that the browser would rearrange fails while hydrating", await com
 
 rmSync(root, { recursive: true, force: true });
 report();
+
+await import("./run-location-hooks.mjs");
+await import("./run-locations.mjs");
+await import("./run-location-builds.mjs");

@@ -85,13 +85,16 @@ export const readBindings = (code) => {
 };
 
 // `code` is the module after `views.mjs`, which adds bindings and keeps the rest.
-export const makeHot = (code, { bindings, added, reexports }) => {
+// Pass each component's site separately. Its coordinates can change
+// while the binding's hot signature stays the same.
+export const makeHot = (code, { bindings, added, reexports }, owners) => {
   let result = "";
   let position = 0;
   for (const [name, init] of read(code).bindings) {
     if (!bindings.has(name)) continue;
     const { kind, exported, signature, imports } = bindings.get(name);
-    result += `${code.slice(position, init.start)}$hot.${kind}(${JSON.stringify(name)}, "${signature}", [${imports.join(", ")}], () => (${code.slice(init.start, init.end)}), ${exported})`;
+    const location = owners?.has(name) ? ", " + owners.get(name) : "";
+    result += `${code.slice(position, init.start)}$hot.${kind}(${JSON.stringify(name)}, "${signature}", [${imports.join(", ")}], () => (${code.slice(init.start, init.end)}), ${exported}${location})`;
     position = init.end;
   }
   const imports = [...added].map(([source, name]) => `import * as ${name} from ${JSON.stringify(source)};\n`);
